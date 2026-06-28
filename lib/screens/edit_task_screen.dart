@@ -114,12 +114,10 @@ class _EditTaskScreenState extends State<EditTaskScreen> {
       descriptionController: descriptionController,
       dueDate: dueDate,
       priority: priority,
-      progress: progress,
       isLoading: isLoading,
       isEditing: true,
       onPickDate: pickDate,
       onPriorityChanged: (value) => setState(() => priority = value),
-      onProgressChanged: (value) => setState(() => progress = value),
       onSubmit: updateTask,
     );
   }

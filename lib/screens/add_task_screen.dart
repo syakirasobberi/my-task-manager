@@ -82,11 +82,9 @@ class _AddTaskScreenState extends State<AddTaskScreen> {
       descriptionController: descriptionController,
       dueDate: dueDate,
       priority: priority,
-      progress: 0,
       isLoading: isLoading,
       onPickDate: pickDate,
       onPriorityChanged: (value) => setState(() => priority = value),
-      onProgressChanged: (_) {},
       onSubmit: addTask,
     );
   }

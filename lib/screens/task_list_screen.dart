@@ -17,6 +17,7 @@ class TaskListScreen extends StatefulWidget {
 class _TaskListScreenState extends State<TaskListScreen> {
   int _filterIndex = 0;
   int _navigationIndex = 0;
+  String _dateFilter = 'All dates';
 
   Future<void> _logoutUser() => FirebaseAuth.instance.signOut();
 
@@ -64,6 +65,48 @@ class _TaskListScreenState extends State<TaskListScreen> {
     }
   }
 
+  Future<void> _toggleTaskCompletion(
+    BuildContext context,
+    String taskId,
+    Map<String, dynamic> data,
+  ) async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return;
+
+    final currentProgress = (data['progress'] as num? ?? 0).toInt();
+    final isCompleted = currentProgress >= 100;
+    final previousProgress = (data['previousProgress'] as num? ?? 0)
+        .toInt()
+        .clamp(0, 90);
+    final taskReference = FirebaseFirestore.instance
+        .collection('users')
+        .doc(user.uid)
+        .collection('tasks')
+        .doc(taskId);
+
+    if (isCompleted) {
+      await taskReference.update({
+        'progress': previousProgress,
+        'previousProgress': FieldValue.delete(),
+        'completedAt': FieldValue.delete(),
+      });
+    } else {
+      await taskReference.update({
+        'previousProgress': currentProgress,
+        'progress': 100,
+        'completedAt': FieldValue.serverTimestamp(),
+      });
+    }
+
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(isCompleted ? 'Task reopened' : 'Task completed!'),
+        ),
+      );
+    }
+  }
+
   void _openAddTask() {
     Navigator.push(
       context,
@@ -107,12 +150,16 @@ class _TaskListScreenState extends State<TaskListScreen> {
                   }
 
                   final tasks = snapshot.data?.docs ?? [];
-                  final ongoing = tasks.where((task) {
+                  final datedTasks = tasks.where((task) {
+                    final data = task.data() as Map<String, dynamic>;
+                    return _matchesDateFilter(data);
+                  }).toList();
+                  final ongoing = datedTasks.where((task) {
                     final data = task.data() as Map<String, dynamic>;
                     return (data['progress'] as num? ?? 0) < 100;
                   }).length;
-                  final completed = tasks.length - ongoing;
-                  final filteredTasks = tasks.where((task) {
+                  final completed = datedTasks.length - ongoing;
+                  final filteredTasks = datedTasks.where((task) {
                     final data = task.data() as Map<String, dynamic>;
                     final progress = (data['progress'] as num? ?? 0).toInt();
                     if (_filterIndex == 1) return progress < 100;
@@ -124,12 +171,13 @@ class _TaskListScreenState extends State<TaskListScreen> {
                     physics: const BouncingScrollPhysics(),
                     slivers: [
                       SliverToBoxAdapter(
-                        child: Padding(
-                          padding: const EdgeInsets.fromLTRB(22, 18, 22, 0),
-                          child: _Header(
-                            email: user.email ?? 'My account',
-                            onLogout: _logoutUser,
-                          ),
+                        child: _Header(
+                          email: user.email ?? 'My account',
+                          onLogout: _logoutUser,
+                          dateFilter: _dateFilter,
+                          onDateFilterChanged: (value) {
+                            setState(() => _dateFilter = value);
+                          },
                         ),
                       ),
                       SliverToBoxAdapter(
@@ -145,7 +193,7 @@ class _TaskListScreenState extends State<TaskListScreen> {
                             children: [
                               _FilterPill(
                                 label: 'All tasks',
-                                count: tasks.length,
+                                count: datedTasks.length,
                                 selected: _filterIndex == 0,
                                 onTap: () => setState(() => _filterIndex = 0),
                               ),
@@ -216,8 +264,11 @@ class _TaskListScreenState extends State<TaskListScreen> {
                                 taskId: task.id,
                                 data: data,
                                 color: _cardColors[index % _cardColors.length],
-                                accent:
-                                    _accentColors[index % _accentColors.length],
+                                onToggleComplete: () => _toggleTaskCompletion(
+                                  context,
+                                  task.id,
+                                  data,
+                                ),
                                 onDelete: () => _deleteTask(context, task.id),
                               );
                             },
@@ -236,6 +287,29 @@ class _TaskListScreenState extends State<TaskListScreen> {
       ),
     );
   }
+
+  bool _matchesDateFilter(Map<String, dynamic> data) {
+    if (_dateFilter == 'All dates') return true;
+
+    final rawDate = data['dueDate'] ?? data['createdAt'];
+    if (rawDate is! Timestamp) return false;
+
+    final date = rawDate.toDate();
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final taskDate = DateTime(date.year, date.month, date.day);
+
+    switch (_dateFilter) {
+      case 'This week':
+        final weekStart = today.subtract(Duration(days: today.weekday - 1));
+        final weekEnd = weekStart.add(const Duration(days: 7));
+        return !taskDate.isBefore(weekStart) && taskDate.isBefore(weekEnd);
+      case 'Upcoming':
+        return taskDate.isAfter(today);
+      default:
+        return taskDate == today;
+    }
+  }
 }
 
 const _cardColors = [
@@ -245,82 +319,164 @@ const _cardColors = [
   Color(0xFFDCD6FF),
 ];
 
-const _accentColors = [
-  Color(0xFF38BDE7),
-  Color(0xFFF4A338),
-  Color(0xFFF06F83),
-  Color(0xFF7567D9),
-];
-
 class _Header extends StatelessWidget {
-  const _Header({required this.email, required this.onLogout});
+  const _Header({
+    required this.email,
+    required this.onLogout,
+    required this.dateFilter,
+    required this.onDateFilterChanged,
+  });
 
   final String email;
   final VoidCallback onLogout;
+  final String dateFilter;
+  final ValueChanged<String> onDateFilterChanged;
 
   @override
   Widget build(BuildContext context) {
     final initial = email.isEmpty ? 'U' : email[0].toUpperCase();
-    return Row(
-      children: [
-        Container(
-          width: 48,
-          height: 48,
-          decoration: const BoxDecoration(
-            color: Color(0xFFFFC998),
-            shape: BoxShape.circle,
-          ),
-          alignment: Alignment.center,
-          child: Text(
-            initial,
-            style: const TextStyle(
-              color: navy,
-              fontSize: 18,
-              fontWeight: FontWeight.w900,
-            ),
-          ),
+    final emailName = email.split('@').first;
+    final displayName = emailName
+        .split(RegExp(r'[._-]+'))
+        .where((part) => part.isNotEmpty)
+        .map(
+          (part) =>
+              '${part[0].toUpperCase()}${part.substring(1).toLowerCase()}',
+        )
+        .join(' ');
+    return Container(
+      width: double.infinity,
+      height: 180,
+      padding: const EdgeInsets.fromLTRB(22, 18, 22, 24),
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFF999FF0), Color(0xFFC7C5FA)],
         ),
-        const SizedBox(width: 13),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+        borderRadius: BorderRadius.only(
+          bottomLeft: Radius.circular(34),
+          bottomRight: Radius.circular(34),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
             children: [
-              Text(
-                'My Tasks',
-                style: Theme.of(context).textTheme.headlineSmall,
+              Container(
+                padding: const EdgeInsets.fromLTRB(5, 5, 12, 5),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.24),
+                  borderRadius: BorderRadius.circular(24),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 34,
+                      height: 34,
+                      decoration: const BoxDecoration(
+                        color: Color(0xFFFFC998),
+                        shape: BoxShape.circle,
+                      ),
+                      alignment: Alignment.center,
+                      child: Text(
+                        initial,
+                        style: const TextStyle(
+                          color: navy,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 145),
+                      child: Text(
+                        displayName.isEmpty ? 'My Account' : displayName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: navy,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
-              const SizedBox(height: 1),
-              const Row(
-                children: [
-                  Text(
-                    'Today',
-                    style: TextStyle(color: mutedInk, fontSize: 13),
+              const Spacer(),
+              IconButton(
+                tooltip: 'Sign out',
+                onPressed: onLogout,
+                icon: const Icon(Icons.logout_rounded, size: 20),
+                style: IconButton.styleFrom(
+                  foregroundColor: Colors.white,
+                  backgroundColor: Colors.white.withValues(alpha: 0.20),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
                   ),
-                  SizedBox(width: 2),
-                  Icon(
-                    Icons.keyboard_arrow_down_rounded,
-                    color: mutedInk,
-                    size: 17,
-                  ),
-                ],
+                ),
               ),
             ],
           ),
-        ),
-        IconButton(
-          tooltip: 'Sign out',
-          onPressed: onLogout,
-          icon: const Icon(Icons.logout_rounded, size: 20),
-          style: IconButton.styleFrom(
-            foregroundColor: navy,
-            backgroundColor: Colors.white,
-            side: const BorderSide(color: Color(0xFFE8E9F0)),
+          const Spacer(),
+          const Text.rich(
+            TextSpan(
+              children: [
+                TextSpan(
+                  text: 'My ',
+                  style: TextStyle(
+                    color: Color(0xCCFFFFFF),
+                    fontWeight: FontWeight.w400,
+                  ),
+                ),
+                TextSpan(
+                  text: 'Tasks',
+                  style: TextStyle(color: ink, fontWeight: FontWeight.w800),
+                ),
+              ],
+            ),
+            style: TextStyle(fontSize: 37, height: 1, letterSpacing: -1.4),
+          ),
+          const SizedBox(height: 7),
+          PopupMenuButton<String>(
+            initialValue: dateFilter,
+            onSelected: onDateFilterChanged,
+            position: PopupMenuPosition.under,
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(16),
             ),
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 'Today', child: Text('Today')),
+              PopupMenuItem(value: 'This week', child: Text('This Week')),
+              PopupMenuItem(value: 'Upcoming', child: Text('Upcoming')),
+              PopupMenuItem(value: 'All dates', child: Text('All Dates')),
+            ],
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  dateFilter,
+                  style: const TextStyle(
+                    color: navy,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(width: 2),
+                const Icon(
+                  Icons.keyboard_arrow_down_rounded,
+                  color: navy,
+                  size: 17,
+                ),
+              ],
+            ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }
@@ -400,14 +556,14 @@ class _TaskCard extends StatelessWidget {
     required this.taskId,
     required this.data,
     required this.color,
-    required this.accent,
+    required this.onToggleComplete,
     required this.onDelete,
   });
 
   final String taskId;
   final Map<String, dynamic> data;
   final Color color;
-  final Color accent;
+  final VoidCallback onToggleComplete;
   final VoidCallback onDelete;
 
   @override
@@ -415,7 +571,8 @@ class _TaskCard extends StatelessWidget {
     final title = data['title'] as String? ?? 'Untitled task';
     final description = data['description'] as String? ?? 'No description';
     final priority = data['priority'] as String? ?? 'Medium';
-    final progress = ((data['progress'] as num? ?? 20).toInt()).clamp(0, 100);
+    final progress = ((data['progress'] as num? ?? 0).toInt()).clamp(0, 100);
+    final isCompleted = progress >= 100;
     final dueDate = data['dueDate'] is Timestamp
         ? (data['dueDate'] as Timestamp).toDate()
         : data['createdAt'] is Timestamp
@@ -451,11 +608,14 @@ class _TaskCard extends StatelessWidget {
                           title,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
+                          style: TextStyle(
                             color: ink,
                             fontSize: 18,
                             fontWeight: FontWeight.w800,
                             letterSpacing: -0.3,
+                            decoration: isCompleted
+                                ? TextDecoration.lineThrough
+                                : TextDecoration.none,
                           ),
                         ),
                         const SizedBox(height: 5),
@@ -472,27 +632,26 @@ class _TaskCard extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(width: 12),
-                  SizedBox(
-                    width: 49,
-                    height: 49,
-                    child: Stack(
-                      alignment: Alignment.center,
-                      children: [
-                        CircularProgressIndicator(
-                          value: progress / 100,
-                          strokeWidth: 4,
-                          backgroundColor: Colors.white.withValues(alpha: 0.72),
-                          valueColor: AlwaysStoppedAnimation(accent),
-                        ),
-                        Text(
-                          '$progress%',
-                          style: const TextStyle(
-                            fontSize: 10,
-                            fontWeight: FontWeight.w900,
-                            color: ink,
+                  Tooltip(
+                    message: isCompleted ? 'Reopen task' : 'Mark as completed',
+                    child: Material(
+                      color: isCompleted
+                          ? const Color(0xFF4DBA83)
+                          : Colors.white.withValues(alpha: 0.64),
+                      shape: const CircleBorder(),
+                      child: InkWell(
+                        onTap: onToggleComplete,
+                        customBorder: const CircleBorder(),
+                        child: SizedBox(
+                          width: 49,
+                          height: 49,
+                          child: Icon(
+                            Icons.check_rounded,
+                            color: isCompleted ? Colors.white : navy,
+                            size: 25,
                           ),
                         ),
-                      ],
+                      ),
                     ),
                   ),
                 ],

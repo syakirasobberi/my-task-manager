@@ -9,11 +9,9 @@ class TaskForm extends StatelessWidget {
     required this.descriptionController,
     required this.dueDate,
     required this.priority,
-    required this.progress,
     required this.isLoading,
     required this.onPickDate,
     required this.onPriorityChanged,
-    required this.onProgressChanged,
     required this.onSubmit,
     this.isEditing = false,
   });
@@ -22,12 +20,10 @@ class TaskForm extends StatelessWidget {
   final TextEditingController descriptionController;
   final DateTime dueDate;
   final String priority;
-  final double progress;
   final bool isLoading;
   final bool isEditing;
   final VoidCallback onPickDate;
   final ValueChanged<String> onPriorityChanged;
-  final ValueChanged<double> onProgressChanged;
   final VoidCallback onSubmit;
 
   @override
@@ -167,31 +163,6 @@ class TaskForm extends StatelessWidget {
                         );
                       }).toList(),
                     ),
-                    if (isEditing) ...[
-                      const SizedBox(height: 24),
-                      Row(
-                        children: [
-                          const _Label(text: 'Progress'),
-                          const Spacer(),
-                          Text(
-                            '${progress.round()}%',
-                            style: const TextStyle(
-                              color: navy,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                        ],
-                      ),
-                      Slider(
-                        value: progress,
-                        min: 0,
-                        max: 100,
-                        divisions: 10,
-                        activeColor: navy,
-                        inactiveColor: const Color(0xFFE1E3EA),
-                        onChanged: onProgressChanged,
-                      ),
-                    ],
                     const SizedBox(height: 24),
                     Container(
                       padding: const EdgeInsets.all(16),
