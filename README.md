@@ -102,9 +102,3 @@ flutterfire configure
 ```
 
 5. Make sure `firebase_options.dart` is generated inside the `lib` folder.
-
-## Author
-
-Name: Nurul Syakirah binti Sobberi
-Course: DES3113 Mobile Application Development
-Project: My Task Manager
